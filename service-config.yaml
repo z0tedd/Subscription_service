@@ -1,0 +1,9 @@
+postgres:
+  user: postgres_user
+  password: postgres_password
+  host: postgres
+  db: postgres_db
+  SSLMode: disable
+  port: 5432
+server:
+  port: 5000

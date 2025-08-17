@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=../../../../configuration-schema.json
+package: application
+generate:
+  fiber-server: true
+  models: true
+  embedded-spec: true
+output: server.gen.go
+output-options:
+  skip-prune: true

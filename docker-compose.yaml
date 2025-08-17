@@ -1,0 +1,93 @@
+services:
+  postgres:
+    image: postgres:latest
+    container_name: postgres_container_for_subs
+
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+
+    ports:
+      - "5430:5432"
+    # volumes:
+    #   - ./.pgdata:/var/lib/postgresql/data
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 512M
+        reservations:
+          cpus: "0.25"
+          memory: 256M
+    command: >
+      postgres -c max_connections=1000
+               -c shared_buffers=256MB
+               -c effective_cache_size=768MB
+               -c maintenance_work_mem=64MB
+               -c checkpoint_completion_target=0.7
+               -c wal_buffers=16MB
+               -c default_statistics_target=100
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+    restart: unless-stopped
+    tty: true
+    stdin_open: true
+    networks:
+      - postgres-network
+
+  migrate:
+    image: migrate/migrate
+    networks:
+      - postgres-network
+    volumes:
+      - ./migrations:/migrations
+    command:
+      [
+        "-path",
+        "/migrations",
+        "-database",
+        "postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable",
+        "up",
+      ]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  swagger-ui:
+    image: swaggerapi/swagger-ui:v5.11.0
+    ports:
+      - "${SWAGGER_UI_HOST_PORT}:8080"
+    environment:
+      - SWAGGER_JSON=/oas/crudl_api.yaml
+    volumes:
+      - ./api/openapi/v1/:/oas
+    networks:
+      - swagger-ui-network
+
+  subscription_service:
+    environment:
+      SUBSCRIPTION_CONFIG_NAME: service-config
+      SUBSCRIPTION_CONFIG_FOLDER: /app/ext/
+    volumes:
+      - ./service-config.yaml:/app/ext/service-config.yaml
+
+    build: .
+
+    ports:
+      - "5001:5000"
+    networks:
+      - swagger-ui-network
+      - postgres-network
+    # volumes:
+    #   - ./:/app
+
+# volumes:
+# .pgdata:
+#   driver: local
+networks:
+  postgres-network:
+  swagger-ui-network:
