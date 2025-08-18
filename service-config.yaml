@@ -7,3 +7,4 @@ postgres:
   port: 5432
 server:
   port: 5000
+  loggingLevel: debug

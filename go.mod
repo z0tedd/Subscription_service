@@ -1,4 +1,4 @@
-module service
+module github.com/z0tedd/Subscription_service
 
 go 1.24.4
 

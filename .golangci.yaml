@@ -68,6 +68,7 @@ linters:
         text: 'hugeParam\: \S+ is heavy \(\d+ bytes\)\; consider passing it by pointer'
 
     paths:
+      - ".*\\.gen\\.go"
       - third_party$
       - builtin$
       - examples$
@@ -84,6 +85,7 @@ formatters:
   exclusions:
     generated: lax
     paths:
+      - ".*\\.gen\\.go"
       - third_party$
       - builtin$
       - examples$

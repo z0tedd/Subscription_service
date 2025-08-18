@@ -3,21 +3,34 @@ package application
 //go:generate go tool oapi-codegen -config ../../oapi-codegen-config.yaml ../../api/openapi/v1/crudl_api.yaml
 
 import (
+	"context"
 	"fmt"
-	"service/internal/infrastructure"
+	"log/slog"
 	"time"
+
+	"github.com/z0tedd/Subscription_service/internal/domain"
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 )
 
-// MyServer реализует интерфейс ServerInterface.
-type MyServer struct {
-	repo *infrastructure.Repository
+type SubscriptionRepository interface {
+	Create(ctx context.Context, s *domain.Subscription) (*domain.Subscription, error)
+	Read(ctx context.Context, id int) (*domain.Subscription, error)
+	Update(ctx context.Context, id int, upd *domain.Subscription) (*domain.Subscription, error)
+	Delete(ctx context.Context, id int) (bool, error)
+	List(ctx context.Context) ([]domain.Subscription, error)
+	Summary(ctx context.Context, from, to time.Time, userID *uuid.UUID, serviceName *string) (int64, error)
 }
 
-func NewMyServer(repo *infrastructure.Repository) *MyServer {
-	return &MyServer{repo: repo}
+// SubscriptionServer реализует интерфейс ServerInterface.
+type SubscriptionServer struct {
+	repo   SubscriptionRepository
+	logger *slog.Logger
+}
+
+func NewSubscriptionServer(repo SubscriptionRepository, logger *slog.Logger) *SubscriptionServer {
+	return &SubscriptionServer{repo: repo, logger: logger}
 }
 
 // parseMonthYear преобразует строку "MM-YYYY" в time.Time (1 число месяца).
@@ -31,13 +44,13 @@ func parseMonthYear(s string) (time.Time, error) {
 }
 
 // GetSubscriptions – список всех подписок.
-func (s *MyServer) GetSubscriptions(c *fiber.Ctx) error {
+func (s *SubscriptionServer) GetSubscriptions(c *fiber.Ctx) error {
 	items, err := s.repo.List(c.Context())
 	if err != nil {
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
 
-	out := make([]Subscription, len(items))
+	out := make([]Subscription, 0, len(items))
 	for _, it := range items {
 		out = append(out, Subscription{
 			Id:          &it.ID,
@@ -53,7 +66,7 @@ func (s *MyServer) GetSubscriptions(c *fiber.Ctx) error {
 }
 
 // PostSubscriptions – создать подписку.
-func (s *MyServer) PostSubscriptions(c *fiber.Ctx) error {
+func (s *SubscriptionServer) PostSubscriptions(c *fiber.Ctx) error {
 	var req CreateSubscriptionRequest
 	if err := c.BodyParser(&req); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
@@ -61,6 +74,7 @@ func (s *MyServer) PostSubscriptions(c *fiber.Ctx) error {
 
 	start, err := parseMonthYear(req.StartDate)
 	if err != nil {
+		s.logger.Error("failed to parse date in post", slog.Any("error-msg", err.Error()))
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
 
@@ -69,15 +83,20 @@ func (s *MyServer) PostSubscriptions(c *fiber.Ctx) error {
 	if req.EndDate != nil {
 		t, err := parseMonthYear(*req.EndDate)
 		if err != nil {
+			s.logger.Error("failed to parse date in post", slog.Any("error-msg", err.Error()))
 			return fiber.NewError(fiber.StatusBadRequest, err.Error())
 		}
 
 		end = &t
+		if end.Before(start) {
+			s.logger.Error("end date is before start date", slog.Any("start-date", start), slog.Any("end-date", end))
+			return fiber.NewError(fiber.StatusBadRequest, "end_date is before start_date")
+		}
 	}
 
-	sub := &infrastructure.Subscription{
+	sub := &domain.Subscription{
 		ServiceName: req.ServiceName,
-		Price:       int32(req.Price),
+		Price:       req.Price,
 		UserID:      req.UserId,
 		StartDate:   start,
 		EndDate:     end,
@@ -85,6 +104,7 @@ func (s *MyServer) PostSubscriptions(c *fiber.Ctx) error {
 
 	res, err := s.repo.Create(c.Context(), sub)
 	if err != nil {
+		s.logger.Error("repository isn't responding", slog.Any("error-msg", err.Error()))
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
 
@@ -99,13 +119,16 @@ func (s *MyServer) PostSubscriptions(c *fiber.Ctx) error {
 }
 
 // GetSubscriptionsId – получить по id.
-func (s *MyServer) GetSubscriptionsId(c *fiber.Ctx, id int) error {
-	sub, err := s.repo.Get(c.Context(), id)
+// //nolint:staticcheck,revive//Должен удолетворять интерфейсу из server.gen.go.
+func (s *SubscriptionServer) GetSubscriptionsId(c *fiber.Ctx, id int) error {
+	sub, err := s.repo.Read(c.Context(), id)
 	if err != nil {
+		s.logger.Error("repository isn't responding", slog.Any("error-msg", err.Error()))
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
 
 	if sub == nil {
+		s.logger.Error("Sub is not found", slog.Any("sub-id", id))
 		return fiber.NewError(fiber.StatusNotFound, "not found")
 	}
 
@@ -120,24 +143,27 @@ func (s *MyServer) GetSubscriptionsId(c *fiber.Ctx, id int) error {
 }
 
 // PutSubscriptionsId – обновить.
-func (s *MyServer) PutSubscriptionsId(c *fiber.Ctx, id int) error {
+//
+
+func (s *SubscriptionServer) PutSubscriptionsId(c *fiber.Ctx, id int) error { //nolint
 	var req UpdateSubscriptionRequest
 	if err := c.BodyParser(&req); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
 
-	var upd infrastructure.Subscription
+	var upd domain.Subscription
 	if req.ServiceName != nil {
 		upd.ServiceName = *req.ServiceName
 	}
 
 	if req.Price != nil {
-		upd.Price = int32(*req.Price)
+		upd.Price = *req.Price
 	}
 
 	if req.StartDate != nil {
 		t, err := parseMonthYear(*req.StartDate)
 		if err != nil {
+			s.logger.Error("failed to parse date in post", slog.Any("error-msg", err.Error()), slog.Any("start_date", req.StartDate))
 			return fiber.NewError(fiber.StatusBadRequest, err.Error())
 		}
 
@@ -147,18 +173,24 @@ func (s *MyServer) PutSubscriptionsId(c *fiber.Ctx, id int) error {
 	if req.EndDate != nil {
 		t, err := parseMonthYear(*req.EndDate)
 		if err != nil {
+			s.logger.Error("failed to parse date in post", slog.Any("error-msg", err.Error()), slog.Any("end_date", req.EndDate))
 			return fiber.NewError(fiber.StatusBadRequest, err.Error())
 		}
 
 		upd.EndDate = &t
+		if upd.EndDate.Before(upd.StartDate) {
+			return fiber.NewError(fiber.StatusBadRequest, "end_date is before start_date")
+		}
 	}
 
-	sub, err := s.repo.Update(c.Context(), id, upd)
+	sub, err := s.repo.Update(c.Context(), id, &upd)
 	if err != nil {
+		s.logger.Error("repository isn't responding", slog.Any("error-msg", err.Error()))
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
 
 	if sub == nil {
+		s.logger.Error("sub isn't found when updating", slog.Any("sub-id", id))
 		return fiber.NewError(fiber.StatusNotFound, "not found")
 	}
 
@@ -173,13 +205,16 @@ func (s *MyServer) PutSubscriptionsId(c *fiber.Ctx, id int) error {
 }
 
 // DeleteSubscriptionsId – удалить.
-func (s *MyServer) DeleteSubscriptionsId(c *fiber.Ctx, id int) error {
+// //nolint:ST1003,revive//Должен удолетворять интерфейсу из server.gen.go.
+func (s *SubscriptionServer) DeleteSubscriptionsId(c *fiber.Ctx, id int) error {
 	ok, err := s.repo.Delete(c.Context(), id)
 	if err != nil {
+		s.logger.Error("repository isn't responding", slog.Any("error-msg", err.Error()))
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
 
 	if !ok {
+		s.logger.Error("sub isn't found when deleting", slog.Any("sub-id", id))
 		return fiber.NewError(fiber.StatusNotFound, "not found")
 	}
 
@@ -187,7 +222,7 @@ func (s *MyServer) DeleteSubscriptionsId(c *fiber.Ctx, id int) error {
 }
 
 // PostSubscriptionsSummary – агрегировать.
-func (s *MyServer) PostSubscriptionsSummary(c *fiber.Ctx) error {
+func (s *SubscriptionServer) PostSubscriptionsSummary(c *fiber.Ctx) error {
 	var req SummaryRequest
 	if err := c.BodyParser(&req); err != nil {
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
@@ -195,11 +230,13 @@ func (s *MyServer) PostSubscriptionsSummary(c *fiber.Ctx) error {
 
 	from, err := parseMonthYear(req.From)
 	if err != nil {
+		s.logger.Error("failed to parse date in summary request", slog.Any("error-msg", err.Error()), slog.Any("from_date", req.From))
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
 
 	to, err := parseMonthYear(req.To)
 	if err != nil {
+		s.logger.Error("failed to parse date in summary request", slog.Any("error-msg", err.Error()), slog.Any("to_date", req.To))
 		return fiber.NewError(fiber.StatusBadRequest, err.Error())
 	}
 
@@ -210,6 +247,7 @@ func (s *MyServer) PostSubscriptionsSummary(c *fiber.Ctx) error {
 
 	total, err := s.repo.Summary(c.Context(), from, to, uid, req.ServiceName)
 	if err != nil {
+		s.logger.Error("repository isn't responding", slog.Any("error-msg", err.Error()))
 		return fiber.NewError(fiber.StatusInternalServerError, err.Error())
 	}
 

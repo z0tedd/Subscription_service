@@ -4,48 +4,59 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/z0tedd/Subscription_service/internal/domain"
 )
 
-type Subscription struct {
-	ID          int64
-	ServiceName string
-	Price       int32
-	UserID      uuid.UUID
-	StartDate   time.Time // всегда 1-е число месяца
-	EndDate     *time.Time
+type SubscriptionRepository interface {
+	Create(ctx context.Context, s *domain.Subscription) (*domain.Subscription, error)
+	Read(ctx context.Context, id int) (*domain.Subscription, error)
+	Update(ctx context.Context, id int, upd *domain.Subscription) (*domain.Subscription, error)
+	Delete(ctx context.Context, id int) (bool, error)
+	List(ctx context.Context) ([]domain.Subscription, error)
+	Summary(ctx context.Context, from, to time.Time, userID *uuid.UUID, serviceName *string) (int64, error)
+}
+type PostgresRepository struct {
+	db     *DB
+	logger *slog.Logger
 }
 
-type Repository struct{ db *DB }
+func NewRepository(db *DB, logger *slog.Logger) *PostgresRepository {
+	return &PostgresRepository{db: db, logger: logger}
+}
 
-func NewRepository(db *DB) *Repository { return &Repository{db: db} }
-
-func (r *Repository) Create(ctx context.Context, s *Subscription) (*Subscription, error) {
+func (r *PostgresRepository) Create(ctx context.Context, s *domain.Subscription) (*domain.Subscription, error) {
 	q := `INSERT INTO subscriptions(service_name, price, user_id, start_date, end_date)
           VALUES ($1,$2,$3,$4,$5) RETURNING id`
 
 	err := r.db.Pool.QueryRow(ctx, q, s.ServiceName, s.Price, s.UserID, s.StartDate, s.EndDate).Scan(&s.ID)
 	if err != nil {
+		r.logger.Error("failed to create subscription record", slog.Any("service_name", s.ServiceName),
+			slog.Any("start_date", s.StartDate), slog.Any("end_date", s.EndDate), slog.Any("error-msg", err.Error()))
 		return nil, fmt.Errorf("insert: %w", err)
 	}
 
 	return s, nil
 }
 
-func (r *Repository) Get(ctx context.Context, id int) (*Subscription, error) {
+func (r *PostgresRepository) Read(ctx context.Context, id int) (*domain.Subscription, error) {
 	q := `SELECT id, service_name, price, user_id, start_date, end_date FROM subscriptions WHERE id=$1`
 	row := r.db.Pool.QueryRow(ctx, q, id)
 
-	var s Subscription
+	var s domain.Subscription
 
 	var end *time.Time
 	if err := row.Scan(&s.ID, &s.ServiceName, &s.Price, &s.UserID, &s.StartDate, &end); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
+			r.logger.Warn("no rows with selected id")
 			return nil, nil
 		}
+
+		r.logger.Error("failed to read database", slog.Any("error-msg", err.Error()))
 
 		return nil, fmt.Errorf("select by id: %w", err)
 	}
@@ -55,7 +66,7 @@ func (r *Repository) Get(ctx context.Context, id int) (*Subscription, error) {
 	return &s, nil
 }
 
-func (r *Repository) List(ctx context.Context) ([]Subscription, error) {
+func (r *PostgresRepository) List(ctx context.Context) ([]domain.Subscription, error) {
 	q := `SELECT id, service_name, price, user_id, start_date, end_date FROM subscriptions ORDER BY id`
 
 	rows, err := r.db.Pool.Query(ctx, q)
@@ -65,13 +76,14 @@ func (r *Repository) List(ctx context.Context) ([]Subscription, error) {
 
 	defer rows.Close()
 
-	var out []Subscription
+	var out []domain.Subscription
 
 	for rows.Next() {
-		var s Subscription
+		var s domain.Subscription
 
 		var end *time.Time
 		if err := rows.Scan(&s.ID, &s.ServiceName, &s.Price, &s.UserID, &s.StartDate, &end); err != nil {
+			r.logger.Error("failed to scan database", slog.Any("error-msg", err.Error()))
 			return nil, err
 		}
 
@@ -82,7 +94,7 @@ func (r *Repository) List(ctx context.Context) ([]Subscription, error) {
 	return out, rows.Err()
 }
 
-func (r *Repository) Update(ctx context.Context, id int, upd Subscription) (*Subscription, error) {
+func (r *PostgresRepository) Update(ctx context.Context, id int, upd *domain.Subscription) (*domain.Subscription, error) {
 	q := `UPDATE subscriptions
           SET service_name = COALESCE($2, service_name),
               price        = COALESCE($3, price),
@@ -91,21 +103,24 @@ func (r *Repository) Update(ctx context.Context, id int, upd Subscription) (*Sub
           WHERE id=$1
           RETURNING id, service_name, price, user_id, start_date, end_date`
 
-	var s Subscription
+	var s domain.Subscription
 
 	var end *time.Time
 
 	err := r.db.Pool.QueryRow(ctx, q,
 		id,
 		nullString(upd.ServiceName),
-		nullInt32(upd.Price),
+		nullInt64(upd.Price),
 		nullDate(upd.StartDate),
 		upd.EndDate,
 	).Scan(&s.ID, &s.ServiceName, &s.Price, &s.UserID, &s.StartDate, &end)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
+			r.logger.Warn("no rows after update")
 			return nil, nil
 		}
+
+		r.logger.Error("failed to update database", slog.Any("error-msg", err.Error()))
 
 		return nil, fmt.Errorf("update: %w", err)
 	}
@@ -115,9 +130,10 @@ func (r *Repository) Update(ctx context.Context, id int, upd Subscription) (*Sub
 	return &s, nil
 }
 
-func (r *Repository) Delete(ctx context.Context, id int) (bool, error) {
+func (r *PostgresRepository) Delete(ctx context.Context, id int) (bool, error) {
 	cmd, err := r.db.Pool.Exec(ctx, `DELETE FROM subscriptions WHERE id=$1`, id)
 	if err != nil {
+		r.logger.Error("failed to delete subscription record", slog.Any("error-msg", err.Error()))
 		return false, fmt.Errorf("delete: %w", err)
 	}
 
@@ -125,7 +141,7 @@ func (r *Repository) Delete(ctx context.Context, id int) (bool, error) {
 }
 
 // Summary считает сумму помесячной стоимости в пересечении [from, to] по месяцам (включительно).
-func (r *Repository) Summary(ctx context.Context, from, to time.Time, userID *uuid.UUID, serviceName *string) (int64, error) {
+func (r *PostgresRepository) Summary(ctx context.Context, from, to time.Time, userID *uuid.UUID, serviceName *string) (int64, error) {
 	// оба are first day of month
 	q := `WITH filtered AS (
             SELECT * FROM subscriptions
@@ -143,9 +159,9 @@ func (r *Repository) Summary(ctx context.Context, from, to time.Time, userID *uu
           )
           SELECT COALESCE(SUM(price),0) AS total FROM expanded;`
 
-	var sid = userID
+	sid := userID
 
-	var sname = serviceName
+	sname := serviceName
 	if sname != nil && *sname != "" {
 		v := "%" + *sname + "%"
 		sname = &v
@@ -153,6 +169,7 @@ func (r *Repository) Summary(ctx context.Context, from, to time.Time, userID *uu
 
 	var total int64
 	if err := r.db.Pool.QueryRow(ctx, q, sid, sname, from, to).Scan(&total); err != nil {
+		r.logger.Error("failed to get summary", slog.Any("error-msg", err.Error()))
 		return 0, fmt.Errorf("summary: %w", err)
 	}
 
@@ -168,7 +185,7 @@ func nullString(v string) *string {
 	return &v
 }
 
-func nullInt32(v int32) *int32 {
+func nullInt64(v int64) *int64 {
 	if v == 0 {
 		return nil
 	}

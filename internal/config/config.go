@@ -26,8 +26,9 @@ type Config struct {
 	Server   ServerConfig
 }
 type ServerConfig struct {
-	Host string
-	Port string
+	Host         string
+	Port         string
+	LoggingLevel string
 }
 type PostgresConfig struct {
 	Host            string
@@ -37,7 +38,7 @@ type PostgresConfig struct {
 	DB              string
 	SSLMode         string
 	MaxIdleConns    int
-	MaxOpenConns    int
+	MaxOpenConns    int32
 	ConnMaxLifetime time.Duration
 }
 

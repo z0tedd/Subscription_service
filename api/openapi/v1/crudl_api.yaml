@@ -34,7 +34,7 @@ components:
           example: "Yandex Plus"
         price:
           type: integer
-          format: int32
+          format: int64
           example: 400
         user_id:
           type: string
@@ -62,6 +62,7 @@ components:
           type: string
         price:
           type: integer
+          format: int64
         user_id:
           type: string
           format: uuid
@@ -82,6 +83,7 @@ components:
           type: string
         price:
           type: integer
+          format: int64
         start_date:
           type: string
           pattern: "^\\d{2}-\\d{4}$"
@@ -227,7 +229,7 @@ paths:
             schema:
               $ref: "#/components/schemas/SummaryRequest"
       responses:
-        "200":
+        "201":
           description: Результат агрегации
           content:
             application/json:

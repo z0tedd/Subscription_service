@@ -69,6 +69,10 @@ services:
       - swagger-ui-network
 
   subscription_service:
+    depends_on:
+      postgres:
+        condition: service_started
+
     environment:
       SUBSCRIPTION_CONFIG_NAME: service-config
       SUBSCRIPTION_CONFIG_FOLDER: /app/ext/
@@ -78,7 +82,7 @@ services:
     build: .
 
     ports:
-      - "5001:5000"
+      - "5000:5000"
     networks:
       - swagger-ui-network
       - postgres-network
