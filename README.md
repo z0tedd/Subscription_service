@@ -143,9 +143,9 @@ oapi-codegen -package server -generate types,server api/openapi/v1/crudl_api.yam
 
 ```json
 {
-“service_name”: “Yandex Plus”,
-“price”: 400,
-“user_id”: “60601fee-2bf1-4721-ae6f-7636e79a0cba”,
-“start_date”: “07-2025”
+"service_name": "Yandex Plus",
+"price": 400,
+"user_id": "60601fee-2bf1-4721-ae6f-7636e79a0cba",
+"start_date": "07-2025"
 }
 ```
